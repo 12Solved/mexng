@@ -17,6 +17,11 @@ from mailextractor.app.poller.email_inserter import insert_email
 from mailextractor.app.app_logging.setup_logging import setup_logging
 from mailextractor.app.app_logging import event_types
 
+def _first_line(e: Exception) -> str:
+    """First non-blank line of the error, else its type name. Later lines can hold
+    SQL params (email contents), and this text is shown on the dashboard."""
+    return next((line for line in str(e).splitlines() if line.strip()), type(e).__name__)
+
 def poll(config=config, engine=None):
     """Fetch new mail via the configured provider and insert it, advancing the checkpoint.
     If no engine is given, creates and disposes its own (fine for one-shot
@@ -28,13 +33,15 @@ def poll(config=config, engine=None):
         engine = create_engine(config.DATABASE_URL)
     Session = sessionmaker(bind=engine)
     logger = setup_logging(engine)
-    provider = get_provider(config = config, logger = logger, checkpoint_path = config.CHECKPOINT_PATH)
+    provider = None
+    mail = None
     session = Session()
     try:
+        # Inside the try so a provider setup failure is logged as a failed poll.
+        provider = get_provider(config = config, logger = logger, checkpoint_path = config.CHECKPOINT_PATH)
         n_mail = 0
         max_date = None
         max_hash = None
-        mail = None
         provider.connect()
         for mail in provider.iterate_mails():
             if mail['date'] is None:
@@ -53,11 +60,12 @@ def poll(config=config, engine=None):
         session.commit()
         if max_date:
             provider.update_checkpoint({'dt': max_date, 'hash': max_hash})
+        # The dashboard reads N from this message (stat_service._poller_status).
         logger.info(f"Poll complete - {n_mail} new email(s) inserted.", extra={"event_type": event_types.POLLER_POLL_COMPLETE, "inserted": n_mail})
     except Exception as e:
         session.rollback()
         logger.exception(
-            "Failed to insert email, rolled back all",
+            f"Poll failed: {_first_line(e)}",
             extra={
                 "event_type": event_types.POLLER_EMAIL_INSERT_FAILED,
                 'error': e,
@@ -67,7 +75,8 @@ def poll(config=config, engine=None):
         )
         raise
     finally:
-        provider.disconnect()
+        if provider is not None:
+            provider.disconnect()
         session.close()
         if owns_engine:
             engine.dispose()
