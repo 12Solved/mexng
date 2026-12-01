@@ -52,14 +52,16 @@ def period_window(preset: str) -> tuple[datetime | None, datetime | None, dateti
     return None, None, now
 
 
-def _email_count_in_range(db: Session, start: datetime | None, end_exclusive: datetime | None) -> int:
-    q = db.query(func.count(Email.id))
+def _count_in_range(db: Session, model, start: datetime | None, end_exclusive: datetime | None, *filters) -> int:
+    """Rows of `model` created in [start, end); an open end means up to now, unless there's
+    no start either (all time), which counts every row."""
+    q = db.query(func.count(model.id)).filter(*filters)
     if start is not None:
-        q = q.filter(Email.created_at >= start)
+        q = q.filter(model.created_at >= start)
     if end_exclusive is not None:
-        q = q.filter(Email.created_at < end_exclusive)
-    else:
-        q = q.filter(Email.created_at <= _utc_now_naive())
+        q = q.filter(model.created_at < end_exclusive)
+    elif start is not None:
+        q = q.filter(model.created_at <= _utc_now_naive())
     return q.scalar() or 0
 
 
@@ -217,8 +219,8 @@ def get_stats(db: Session, period: str | None = None, runs_state: str | None = N
     start, end_excl, display_end = period_window(preset)
     recent_state = normalize_run_state(runs_state)
 
-    total_emails = db.query(func.count(Email.id)).scalar() or 0
-    emails_in_period = total_emails if preset == "all" else _email_count_in_range(db, start, end_excl)
+    total_emails = _count_in_range(db, Email, None, None)
+    emails_in_period = total_emails if preset == "all" else _count_in_range(db, Email, start, end_excl)
 
     if preset == "all":
         run_by_state = _latest_runs_by_state(db, None, None)
@@ -250,15 +252,17 @@ def get_stats(db: Session, period: str | None = None, runs_state: str | None = N
         .all()
     )
 
-    err_q = db.query(Log).filter(Log.level == LogLevel.ERROR)
-    if start is not None:
-        err_q = err_q.filter(Log.created_at >= start)
-    if end_excl is not None:
-        err_q = err_q.filter(Log.created_at < end_excl)
-    elif preset != "all":
-        err_q = err_q.filter(Log.created_at <= _utc_now_naive())
+    errors_in_period = _count_in_range(db, Log, start, end_excl, Log.level == LogLevel.ERROR)
 
-    recent_errors = err_q.order_by(Log.created_at.desc()).limit(10).all()
+    # A live feed like recent_runs: not limited to the period. Ordered by id (insert order),
+    # so Postgres walks the primary key backwards instead of sorting every ERROR row.
+    recent_errors = (
+        db.query(Log)
+        .filter(Log.level == LogLevel.ERROR)
+        .order_by(Log.id.desc())
+        .limit(10)
+        .all()
+    )
 
     starts_at_iso = _iso_utc(start)
     ends_at_iso = _iso_utc(end_excl if end_excl is not None else display_end)
@@ -280,6 +284,7 @@ def get_stats(db: Session, period: str | None = None, runs_state: str | None = N
         # Echoed back so the client can tell whether recent_runs matches its selected filter yet.
         "recent_runs_state": recent_state.value if recent_state else None,
         "recent_runs": _recent_runs(db, recent_state),
+        "errors_in_period": errors_in_period,
         "recent_errors": [_log_payload(e) for e in recent_errors],
         "poller": _poller_status(db),
     }

@@ -1,13 +1,5 @@
-import api from '../api/api.ts'
 import type { Stats, StatsPeriodPreset } from '../types/stats.ts'
 import type { RunState } from '../types/workflowRun.ts'
-
-export async function getStats(period: StatsPeriodPreset = 'all'): Promise<Stats> {
-  const res = await api.get('/stats/', {
-    params: period === 'all' ? {} : { period },
-  })
-  return res.data as Stats
-}
 
 const STREAM_RETRY_MS = 5000
 

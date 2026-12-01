@@ -53,6 +53,9 @@ export interface Stats {
   runs: RunStats
   workflows: { total: number; enabled: number }
   checkpoints: { ok: number; missed: number; never_seen: number }
+  // Optional so an older backend without it doesn't break the page.
+  errors_in_period?: number
+  // Newest errors regardless of period, like recent_runs.
   recent_errors: RecentError[]
   // The run state filter recent_runs was built with; null means all states.
   recent_runs_state: RunState | null
