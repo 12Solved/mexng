@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -5,9 +6,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, or_, cast, Boolean
 
 from mailextractor.models import Email, WorkflowRun, WorkflowModel, Checkpoint, Log, RunState, LogLevel
+from mailextractor.app.app_logging import event_types
 
 VALID_PRESETS = frozenset({"last_24h", "last_7d", "last_28d", "all"})
 RECENT_RUNS_LIMIT = 20
+POLL_COMPLETE_COUNT_RE = re.compile(r"Poll complete - (\d+) ")
 
 
 def normalize_period(period: str | None) -> str:
@@ -163,6 +166,52 @@ def _recent_runs(db: Session, state: RunState | None) -> list[dict[str, Any]]:
     ]
 
 
+def _log_payload(log: Log) -> dict[str, Any]:
+    return {
+        "id": log.id,
+        "message": log.message,
+        "step": log.step,
+        "event_type": log.event_type,
+        "created_at": _iso_utc(log.created_at),
+        "email_id": log.email_id,
+        "workflow_id": log.workflow_id,
+        "run_id": log.run_id,
+    }
+
+
+def _poller_status(db: Session) -> dict[str, Any]:
+    """Last successful poll and, if a poll has failed since, why the latest one failed."""
+    # event_type is unindexed; the backward id scan is short while polls keep succeeding.
+    successes = (
+        db.query(Log.id, Log.created_at, Log.message)
+        .filter(Log.event_type == event_types.POLLER_POLL_COMPLETE)
+        .order_by(Log.id.desc())
+        .limit(2)
+        .all()
+    )
+    last_ok = successes[0] if successes else None
+    prev_ok = successes[1] if len(successes) > 1 else None
+
+    # The inserted count is only stored in the message text (see poll()).
+    match = POLL_COMPLETE_COUNT_RE.match(last_ok.message or "") if last_ok else None
+    new_emails = int(match.group(1)) if match else None
+
+    # Its message includes the error (see poll()).
+    last_fail = (
+        db.query(Log)
+        .filter(Log.event_type == event_types.POLLER_EMAIL_INSERT_FAILED, Log.id > (last_ok.id if last_ok else 0))
+        .order_by(Log.id.desc())
+        .first()
+    )
+
+    return {
+        "last_success_at": _iso_utc(last_ok.created_at) if last_ok else None,
+        "previous_success_at": _iso_utc(prev_ok.created_at) if prev_ok else None,
+        "new_emails": new_emails,
+        "failure": _log_payload(last_fail) if last_fail else None,
+    }
+
+
 def get_stats(db: Session, period: str | None = None, runs_state: str | None = None) -> dict[str, Any]:
     preset = normalize_period(period)
     start, end_excl, display_end = period_window(preset)
@@ -231,17 +280,6 @@ def get_stats(db: Session, period: str | None = None, runs_state: str | None = N
         # Echoed back so the client can tell whether recent_runs matches its selected filter yet.
         "recent_runs_state": recent_state.value if recent_state else None,
         "recent_runs": _recent_runs(db, recent_state),
-        "recent_errors": [
-            {
-                "id": e.id,
-                "message": e.message,
-                "step": e.step,
-                "event_type": e.event_type,
-                "created_at": _iso_utc(e.created_at),
-                "email_id": e.email_id,
-                "workflow_id": e.workflow_id,
-                "run_id": e.run_id,
-            }
-            for e in recent_errors
-        ],
+        "recent_errors": [_log_payload(e) for e in recent_errors],
+        "poller": _poller_status(db),
     }

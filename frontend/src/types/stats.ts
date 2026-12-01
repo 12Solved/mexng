@@ -37,6 +37,16 @@ export interface RecentRun {
   created_at: string | null
 }
 
+export interface PollerStatus {
+  last_success_at: string | null
+  // The successful poll before last_success_at.
+  previous_success_at: string | null
+  // Emails inserted by the last successful poll; null if unknown.
+  new_emails: number | null
+  // Set while the latest poll failed.
+  failure: RecentError | null
+}
+
 export interface Stats {
   period: StatsPeriodMeta
   emails: { total: number; in_period: number }
@@ -47,4 +57,6 @@ export interface Stats {
   // The run state filter recent_runs was built with; null means all states.
   recent_runs_state: RunState | null
   recent_runs: RecentRun[]
+  // Optional so an older backend without it doesn't break the page.
+  poller?: PollerStatus
 }

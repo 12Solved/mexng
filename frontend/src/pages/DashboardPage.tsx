@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 import { streamStats } from '../services/dashboardServices.ts'
-import type { RecentError, RecentRun, Stats, StatsPeriodPreset } from '../types/stats.ts'
+import type { PollerStatus, RecentError, RecentRun, Stats, StatsPeriodPreset } from '../types/stats.ts'
 import { RUN_STATE_BADGE } from '../lib/runState.ts'
 import type { RunState } from '../types/workflowRun.ts'
 import {
@@ -22,18 +22,17 @@ const PERIOD_TABS: { id: StatsPeriodPreset; label: string }[] = [
   { id: 'all', label: 'All time' },
 ]
   
-function formatPeriodRange(meta: Stats['period']): string {
-  if (meta.preset === 'all' || !meta.starts_at || !meta.ends_at) return ''
-  try {
-    const opt: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
-    const s = Date.parse(meta.starts_at)
-    const e = Date.parse(meta.ends_at)
-    if (Number.isNaN(s) || Number.isNaN(e)) return ''
-    return `${new Date(s).toLocaleString(undefined, opt)} – ${new Date(e).toLocaleString(undefined, opt)}`
-  } catch {
-    return ''
-  }
+const DATE_TIME_OPT: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
+
+// "start – end"; just "end" when start is missing; '' if end is missing or unparsable.
+function formatRange(startIso: string | null, endIso: string | null): string {
+  const e = endIso ? Date.parse(endIso) : NaN
+  if (Number.isNaN(e)) return ''
+  const end = new Date(e).toLocaleString(undefined, DATE_TIME_OPT)
+  const s = startIso ? Date.parse(startIso) : NaN
+  return Number.isNaN(s) ? end : `${new Date(s).toLocaleString(undefined, DATE_TIME_OPT)} – ${end}`
 }
+
 
 interface Snapshot {
   stats: Stats
@@ -104,7 +103,6 @@ export default function DashboardPage() {
 
   const { stats, receivedAt, newRunKeys } = snapshot
 
-  const rangeSubtitle = formatPeriodRange(stats.period)
   const staleness = stats.period.preset !== period
   const runsStaleness = stats.recent_runs_state !== runsFilter
 
@@ -125,7 +123,8 @@ export default function DashboardPage() {
   return (
     <div className="max-w-screen-2xl mx-auto px-6 py-6 space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        {/* min-w-0 so a long poller message truncates. */}
+        <div className="min-w-0">
           <h1 className="text-xl font-semibold text-[var(--foreground)]">
             Dashboard
             {connectionLost ? (
@@ -134,35 +133,51 @@ export default function DashboardPage() {
               <span className="ml-2 text-xs font-normal text-amber-600 dark:text-amber-400">Updating…</span>
             )}
           </h1>
-          {rangeSubtitle && (
-            <p className="text-xs text-[var(--muted-foreground)] mt-1 tabular-nums">{rangeSubtitle}</p>
+          {/* Age can't update while disconnected, so dim it. */}
+          {stats.poller && (
+            <div className={cn('transition-opacity', connectionLost && 'opacity-50')}>
+              <PollerStatusLine poller={stats.poller} now={receivedAt} />
+            </div>
           )}
-          {stats.period.preset === 'all' && (
-            <p className="text-xs text-[var(--muted-foreground)] mt-1">Counts from the full history</p>
+          {stats.poller?.last_success_at && (
+            <p
+              className="text-xs text-[var(--muted-foreground)] mt-1 tabular-nums"
+              title="Previous and last successful poll"
+            >
+              Polls: {formatRange(stats.poller.previous_success_at, stats.poller.last_success_at)}
+            </p>
           )}
         </div>
-        <div
-          className="flex flex-wrap gap-1 p-1 rounded-lg bg-slate-200/80 dark:bg-slate-800/80 border border-slate-300/50 dark:border-slate-700/50"
-          role="tablist"
-          aria-label="Time range"
-        >
-          {PERIOD_TABS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={period === id}
-              onClick={() => setPeriod(id)}
-              className={cn(
-                'px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
-                period === id
-                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
-              )}
-            >
-              {label}
-            </button>
-          ))}
+        {/* Header bottoms align (sm:items-end), so the period range lines up with the Polls line. */}
+        <div className="flex flex-col gap-1 sm:items-end">
+          <div
+            className="flex flex-wrap gap-1 p-1 rounded-lg bg-slate-200/80 dark:bg-slate-800/80 border border-slate-300/50 dark:border-slate-700/50"
+            role="tablist"
+            aria-label="Time range"
+          >
+            {PERIOD_TABS.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={period === id}
+                onClick={() => setPeriod(id)}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+                  period === id
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-[var(--muted-foreground)] tabular-nums">
+            {stats.period.preset === 'all'
+              ? 'Counts from the full history'
+              : formatRange(stats.period.starts_at, stats.period.ends_at)}
+          </p>
         </div>
       </div>
 
@@ -459,6 +474,42 @@ function errorLogsPath(err: RecentError): string {
   if (err.run_id != null) return `/logs?run_id=${err.run_id}`
   if (err.email_id != null) return `/logs?email_id=${err.email_id}`
   return `/logs?${new URLSearchParams({ q: `event:${err.event_type}` })}`
+}
+
+// No staleness threshold on purpose; the reader judges the age.
+function PollerStatusLine({ poller, now }: { poller: PollerStatus; now: number }) {
+  // The exact times are on the "Polls:" line below.
+  const { last_success_at: lastOk, failure } = poller
+  if (failure) {
+    return (
+      <Link
+        to={errorLogsPath(failure)}
+        className="mt-1 flex items-center gap-1.5 text-xs text-red-500 dark:text-red-400 hover:underline"
+        title="View related logs"
+      >
+        <XCircleIcon className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">
+          Last poll failed <span className="tabular-nums">{timeAgo(failure.created_at, now)}</span>: {failure.message ?? failure.event_type}
+        </span>
+      </Link>
+    )
+  }
+
+  return (
+    <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
+      {lastOk ? (
+        <>
+          <CheckCircleIcon className="h-3.5 w-3.5 shrink-0 text-green-500 dark:text-green-400" />
+          <span className="tabular-nums">
+            Last poll {timeAgo(lastOk, now)}
+            {poller.new_emails != null && ` · ${poller.new_emails} new`}
+          </span>
+        </>
+      ) : (
+        'No polls yet'
+      )}
+    </p>
+  )
 }
 
 function ErrorRow({ err }: { err: RecentError }) {
