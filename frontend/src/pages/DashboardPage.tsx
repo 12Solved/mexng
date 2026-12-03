@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
@@ -39,8 +39,8 @@ const RUN_COUNTS: { state: Exclude<RunState, 'running'>; label: string; classNam
   { state: 'skipped', label: 'skipped', className: 'text-base font-semibold text-[var(--foreground)]', barClass: 'bg-slate-400 dark:bg-slate-500' },
 ]
 
-// Rows shown before "Show more"; the backend sends more than this.
-const RECENT_RUNS_COLLAPSED = 5
+// Rows shown before "Show more" in Recent runs / Recent errors; the backend sends more than this.
+const RECENT_ROWS_COLLAPSED = 5
 
 const DATE_TIME_OPT: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
 
@@ -105,7 +105,6 @@ export default function DashboardPage() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [period, setPeriod] = useState<StatsPeriodPreset>('last_24h')
   const [connectionLost, setConnectionLost] = useState(false)
-  const [runsExpanded, setRunsExpanded] = useState(false)
   const [runsFilter, setRunsFilter] = useState<RunState | null>(null)
 
   useEffect(() => {
@@ -312,36 +311,7 @@ export default function DashboardPage() {
                     : 'No runs yet.'}
                 </p>
               ) : (
-                <>
-                  <ul className="divide-y divide-[var(--border)]">
-                    {renderRunRows(stats.recent_runs.slice(0, RECENT_RUNS_COLLAPSED))}
-                  </ul>
-                  {/* Overflow rows stay mounted while collapsed so the height can animate:
-                      grid rows 0fr -> 1fr gives a height transition without measuring. */}
-                  <div
-                    className={cn(
-                      'grid transition-[grid-template-rows] duration-300 ease-out motion-reduce:transition-none',
-                      runsExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
-                    )}
-                  >
-                    {/* Hidden rows shouldn't be tabbable or read out while collapsed. */}
-                    <div className="overflow-hidden" inert={!runsExpanded}>
-                      <ul className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
-                        {renderRunRows(stats.recent_runs.slice(RECENT_RUNS_COLLAPSED))}
-                      </ul>
-                    </div>
-                  </div>
-                  {stats.recent_runs.length > RECENT_RUNS_COLLAPSED && (
-                    <button
-                      type="button"
-                      onClick={() => setRunsExpanded((v) => !v)}
-                      className="mt-2 w-full flex items-center justify-center gap-1 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-                    >
-                      {runsExpanded ? 'Show less' : `Show more (${stats.recent_runs.length - RECENT_RUNS_COLLAPSED})`}
-                      <ChevronDownIcon className={cn('h-3.5 w-3.5', runsExpanded && 'rotate-180')} />
-                    </button>
-                  )}
-                </>
+                <ExpandableList items={stats.recent_runs} renderItems={renderRunRows} />
               )}
             </CardContent>
           </Card>
@@ -354,11 +324,12 @@ export default function DashboardPage() {
               {stats.recent_errors.length === 0 ? (
                 <p className="text-[var(--muted-foreground)] text-sm">No errors.</p>
               ) : (
-                <ul className="divide-y divide-[var(--border)]">
-                  {stats.recent_errors.map((err) => (
-                    <ErrorRow key={err.id} err={err} now={receivedAt} />
-                  ))}
-                </ul>
+                <ExpandableList
+                  items={stats.recent_errors}
+                  renderItems={(errors) =>
+                    errors.map((err) => <ErrorRow key={err.id} err={err} now={receivedAt} />)
+                  }
+                />
               )}
             </CardContent>
           </Card>
@@ -402,6 +373,43 @@ function PollerStatusLine({ poller, now }: { poller: PollerStatus; now: number }
         'No polls yet'
       )}
     </p>
+  )
+}
+
+// First RECENT_ROWS_COLLAPSED rows, the rest behind a "Show more" toggle.
+function ExpandableList<T>({ items, renderItems }: { items: T[]; renderItems: (items: T[]) => ReactNode }) {
+  const [expanded, setExpanded] = useState(false)
+  return (
+    <>
+      <ul className="divide-y divide-[var(--border)]">
+        {renderItems(items.slice(0, RECENT_ROWS_COLLAPSED))}
+      </ul>
+      {/* Overflow rows stay mounted while collapsed so the height can animate:
+          grid rows 0fr -> 1fr gives a height transition without measuring. */}
+      <div
+        className={cn(
+          'grid transition-[grid-template-rows] duration-300 ease-out motion-reduce:transition-none',
+          expanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
+        )}
+      >
+        {/* Hidden rows shouldn't be tabbable or read out while collapsed. */}
+        <div className="overflow-hidden" inert={!expanded}>
+          <ul className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
+            {renderItems(items.slice(RECENT_ROWS_COLLAPSED))}
+          </ul>
+        </div>
+      </div>
+      {items.length > RECENT_ROWS_COLLAPSED && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="mt-2 w-full flex items-center justify-center gap-1 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+        >
+          {expanded ? 'Show less' : `Show more (${items.length - RECENT_ROWS_COLLAPSED})`}
+          <ChevronDownIcon className={cn('h-3.5 w-3.5', expanded && 'rotate-180')} />
+        </button>
+      )}
+    </>
   )
 }
 
