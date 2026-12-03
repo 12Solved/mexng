@@ -1,33 +1,19 @@
 """Mail providers: fetch mail (IMAP or local .eml glob) into a common dict shape."""
 from abc import ABC, abstractmethod
 from typing import TypedDict, Optional, Any, Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import imaplib
 from logging import Logger
 import json
 import time
 import re
 import glob
-from email import message_from_bytes, policy
-from email.header import decode_header, make_header
-from email.parser import BytesParser
-from email.utils import parsedate_to_datetime
 import hashlib
-from bs4 import BeautifulSoup
 import os
 
 from mailextractor.models import Email, Attachment
 from mailextractor.app.app_logging import event_types
-
-def _html_to_plain(html):
-    soup = BeautifulSoup(html, "html.parser")
-    return soup.get_text(separator="\n", strip=True)
-
-def _to_naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
-    """Naive UTC, avoids crashing when comparing dates that differ in tz-awareness."""
-    if dt is None or dt.tzinfo is None:
-        return dt
-    return dt.astimezone(timezone.utc).replace(tzinfo=None)
+from mailextractor.app.poller.mail_parser import parse_message, to_naive_utc
 
 class AttachmentDict(TypedDict):
     filename: str
@@ -41,6 +27,7 @@ class MailDict(TypedDict):
     sender: str
     recipient: str
     date: datetime
+    date_header: Optional[str]
     body: str
     html_body: str
     raw_headers: dict[str, str]
@@ -113,7 +100,7 @@ class BaseProvider(ABC):
                 if self._logger: self._logger.info(f"Checkpoint loaded from {cp} (dt={dt_raw})", extra={"event_type": event_types.POLLER_CHECKPOINT_LOADED})
                 return {
                     # Normalize on read too, in case an old checkpoint file still holds an aware string.
-                    "dt": _to_naive_utc(datetime.fromisoformat(dt_raw)) if dt_raw else None,
+                    "dt": to_naive_utc(datetime.fromisoformat(dt_raw)) if dt_raw else None,
                     "hash": data.get("hash"),
                     "skip_hashes": data.get("skip_hashes", []),
                 }
@@ -123,22 +110,11 @@ class BaseProvider(ABC):
                 json.dump({"dt": None, "hash": None, "skip_hashes": []}, f)
             return {"dt": None, "hash": None, "skip_hashes": []}
 
-    def _parse_date_header(self, date_str: Optional[str], event_type: str) -> Optional[datetime]:
-        """Shared by both providers' _parse_message — an unparseable Date
-        header just means date=None (poll() crashes loud on that), not a
-        provider-level failure."""
-        if not date_str:
-            return None
-        try:
-            return _to_naive_utc(parsedate_to_datetime(date_str))
-        except Exception:
-            if self._logger: self._logger.warning(f"Could not parse date: {date_str}", extra={"event_type": event_type})
-            return None
-
-    @staticmethod
-    def _compute_hash(subject: Optional[str], sender: Optional[str], recipient: Optional[str], date: Optional[datetime]) -> str:
-        """The dedup/checkpoint key — shared so both providers can never diverge on it."""
-        return hashlib.sha256(f"{subject}|{sender}|{recipient}|{date.isoformat() if date else ''}".encode()).hexdigest()
+    def _warn_if_bad_date(self, parsed: dict, event_type: str) -> None:
+        """An unparseable Date header just means date=None (poll() crashes
+        loud on that), not a provider-level failure — only log it here."""
+        if parsed["date"] is None and parsed["date_header"] and self._logger:
+            self._logger.warning(f"Could not parse date: {parsed['date_header']}", extra={"event_type": event_type})
 
     @staticmethod
     def _classify_mail(parsed: MailDict, dt: Optional[datetime], last_hash: Optional[str], skip_hashes: set) -> Optional[str]:
@@ -339,73 +315,12 @@ class IMAPProvider(BaseProvider):
             uid_match = re.search(rb"UID (\d+)", response_line)
             uid = uid_match.group(1).decode() if uid_match else None
 
-            msg = message_from_bytes(raw_email)
-
-            date = self._parse_date_header(msg.get("Date"), event_types.POLLER_IMAP_DATE_PARSE_FAILED)
-
-            attachments, html_body, plain_body = self._extract_message_parts(msg)
-
-            subject = self._decode_header_value(msg.get("Subject"))
-            sender = self._decode_header_value(msg.get("From"))
-            recipient = self._decode_header_value(msg.get("To"))
-
-            hash = self._compute_hash(subject, sender, recipient, date)
-
-            return {
-                "message_id": msg.get("Message-ID"),
-                "subject": subject,
-                "sender": sender,
-                "recipient": recipient,
-                "date": date,
-                "body": plain_body,
-                "html_body": html_body,
-                "raw_headers": {k: str(v) for k, v in msg.items()},
-                "attachments": attachments,
-                "imap_uid": uid,
-                "email_account": self._username,
-                "hash": hash
-            }
+            parsed = parse_message(raw_email)
+            self._warn_if_bad_date(parsed, event_types.POLLER_IMAP_DATE_PARSE_FAILED)
+            return {**parsed, "imap_uid": uid, "email_account": self._username}
         except Exception as e:
             if self._logger: self._logger.exception("Error parsing IMAP message", extra={"event_type": event_types.POLLER_IMAP_MESSAGE_PARSE_ERROR, "error": str(e)})
             raise
-
-    def _decode_header_value(self, value: str | None) -> str | None:
-        if not value:
-            return None
-        return str(make_header(decode_header(value)))
-
-    def _extract_message_parts(self, msg):
-        attachments = []
-        html_body = None
-        plain_body = None
-
-        for part in msg.walk():
-            if part.get_content_maintype() == "multipart":
-                continue
-
-            content_type = part.get_content_type()
-            disposition = str(part.get("Content-Disposition", ""))
-
-            if "attachment" in disposition:
-                filename = part.get_filename()
-                if filename:
-                    payload = part.get_payload(decode=True)
-                    attachments.append({
-                        "filename": self._decode_header_value(filename),
-                        "content_type": content_type,
-                        "size": len(payload) if payload else 0,
-                        "content": payload,
-                    })
-            elif content_type == "text/html" and html_body is None:
-                payload = part.get_payload(decode=True)
-                if payload:
-                    html_body = payload.decode("utf-8", errors="replace")
-            elif content_type == "text/plain" and plain_body is None:
-                payload = part.get_payload(decode=True)
-                if payload:
-                    plain_body = payload.decode("utf-8", errors="replace")
-
-        return attachments, html_body, plain_body
 
 _GLOB_MAGIC_CHARS = set("*?[")
 
@@ -492,62 +407,9 @@ class GLOBProvider(BaseProvider):
             raise Exception(f"{email_path}: File not found")
 
         with open(email_path, "rb") as f:
-            msg = BytesParser(policy=policy.default).parse(f)
-
-        attachments = []
-        html_body = None
-        plain_body = None
-
-        if msg.is_multipart():
-            for part in msg.walk():
-                content_disposition = part.get_content_disposition()
-                content_type = part.get_content_type()
-
-                if content_disposition == "attachment":
-                    file_content = part.get_payload(decode=True)
-                    filename = part.get_filename()
-                    attachments.append(AttachmentDict(
-                        filename=filename,
-                        content_type=content_type,
-                        size=len(file_content) if file_content else 0,
-                        content=file_content
-                    ))
-                elif content_type == "text/html" and content_disposition is None and html_body is None:
-                    html_body = part.get_content()
-                elif content_type == "text/plain" and content_disposition is None and plain_body is None:
-                    plain_body = part.get_content()
-        else:
-            if msg.get_content_type() == "text/html":
-                html_body = msg.get_content()
-            else:
-                plain_body = msg.get_content()
-
-        body = plain_body if plain_body is not None else (_html_to_plain(html_body) if html_body else "")
-        raw_headers = dict(msg.items())
-
-        subject = msg.get('Subject')
-        sender = msg.get('From')
-        recipient = msg.get('To')
-
-        date = self._parse_date_header(msg.get('Date'), event_types.POLLER_GLOB_DATE_PARSE_FAILED)
-
-        hash = self._compute_hash(subject, sender, recipient, date)
-
-        res = {
-            "message_id": msg.get('Message-ID'),
-            "subject": subject,
-            "sender": sender,
-            "recipient": recipient,
-            "date": date,
-            "body": body,
-            "html_body": html_body,
-            "raw_headers": raw_headers,
-            "attachments": attachments,
-            "imap_uid": None,
-            "email_account": email_path,
-            "hash": hash
-        }
-        return res
+            parsed = parse_message(f.read())
+        self._warn_if_bad_date(parsed, event_types.POLLER_GLOB_DATE_PARSE_FAILED)
+        return {**parsed, "imap_uid": None, "email_account": email_path}
 
 def get_provider(config, logger: Optional[Logger] = None, checkpoint_path: Optional[str | datetime] = 'checkpoint.txt') -> BaseProvider:
     """Build the provider selected by config.EMAIL_PROVIDER (imap or glob)."""
