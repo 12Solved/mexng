@@ -80,9 +80,6 @@ class TimeoutStep(Step):
 
     def execute(self, context):
         email = context.get("email")
-        session = object_session(email)
-        if not session:
-            raise RuntimeError("TimeoutStep requires a DB session attached to the email object")
 
         name = self.config["checkpoint"]
         raw_reference = self.config["reference_timestamp"]
@@ -111,6 +108,11 @@ class TimeoutStep(Step):
                 },
             )
             return
+
+        # After the dry-run return, so dry runs don't need a DB-backed email
+        session = object_session(email)
+        if not session:
+            raise RuntimeError("TimeoutStep requires a DB session attached to the email object")
 
         checkpoint = session.query(models.Checkpoint).filter(models.Checkpoint.name == name).first()
         if checkpoint is None:
