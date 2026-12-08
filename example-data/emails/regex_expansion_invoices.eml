@@ -1,0 +1,47 @@
+From: Acme Billing <billing@acme-supplies.com>
+To: ap@example.com
+Subject: Invoice #4471 for March 2026
+Date: Wed, 01 Apr 2026 08:30:00 +0000
+Message-ID: <regexexpansion0001@acme-supplies.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="===============1577910437299488421=="
+
+--===============1577910437299488421==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Invoices and remittance advice attached.
+
+--===============1577910437299488421==
+Content-Type: application/pdf
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="INV-88213_ACME.pdf"
+MIME-Version: 1.0
+
+JVBERi0xLjQgZmFrZSBpbnZvaWNlIDg4MjEzIGZvciBBQ01FCg==
+
+--===============1577910437299488421==
+Content-Type: application/pdf
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="INV-88214_GLOBEX.pdf"
+MIME-Version: 1.0
+
+JVBERi0xLjQgZmFrZSBpbnZvaWNlIDg4MjE0IGZvciBHTE9CRVgK
+
+--===============1577910437299488421==
+Content-Type: text/csv
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="remittance_04.10.2026.csv"
+MIME-Version: 1.0
+
+aW52b2ljZSxhbW91bnQKODgyMTMsMTIwLjAwCjg4MjE0LDc1LjUwCg==
+
+--===============1577910437299488421==
+Content-Type: text/plain
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="notes.txt"
+MIME-Version: 1.0
+
+SW50ZXJuYWwgbm90ZXMgLSBtYXRjaGVzIG5vbmUgb2YgdGhlIHJlZ2V4IHBhdHRlcm5zLgo=
+
+--===============1577910437299488421==--

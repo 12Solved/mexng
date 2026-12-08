@@ -197,6 +197,54 @@ Chaining two instances to get both an invoice date and a due date 7 days later:
 ]
 ```
 
+## Regex expansion (`regex_expansion_step`)
+
+Stores each named group (`(?P<name>...)`) matched in `source` as a
+`${name}` variable, e.g. to reuse parts of a filename or subject in a save
+path. Group variables don't appear in the editor's variable list.
+
+| Field         | Default  | Meaning |
+|---------------|----------|---------|
+| `source`      | —        | required. Text to match, usually a `${variable}` |
+| `pattern`     | —        | required. Python regex with named groups; matches anywhere, use `^`/`$` to anchor |
+| `ignore_case` | `false`  | same boolean words as `set_variable_step`; anything else raises |
+
+On no match every group is set to `""` and the branch continues (not a
+filter). Unmatched optional groups are also `""`. An invalid pattern or one
+without named groups raises.
+
+Notes:
+- Group names overwrite existing variables of the same name (e.g. `date`).
+- `${var}` inside `pattern` is substituted, unescaped.
+- Only the first match is used.
+- Email text is sender-controlled: restrict groups used in save paths (e.g.
+  `\d+`, `[A-Za-z0-9-]+`) so they can't contain `/` or `..`.
+
+Example. Inside `foreach`, `${attachment_name}` has no extension, so `${ext}`
+adds it back; `attachment_pattern_step` filters first so non-matching files
+aren't saved under empty names:
+
+```json
+[
+  { "type": "extract_attachment_step" },
+  { "type": "foreach", "over": "attachments", "steps": [
+      { "type": "attachment_pattern_step", "config": { "pattern": "INV-*.pdf" } },
+      { "type": "regex_expansion_step", "config": {
+          "source": "${attachment_name}",
+          "pattern": "^INV-(?P<inv>\\d+)_(?P<client>[A-Za-z]+)$"
+      } },
+      { "type": "save_attachment_step", "config": {
+          "destination": "/invoices/${client}",
+          "filename_template": "${inv}${ext}"
+      } }
+  ]}
+]
+```
+→ `INV-88213_ACME.pdf` is saved as `/invoices/ACME/88213.pdf`.
+
+More examples: `example-data/workflows/regex_expansion_*.json` with
+`example-data/emails/regex_expansion_*.eml`.
+
 ## Setting variables (`set_variable_step`)
 
 `SetVariableStep` writes a literal or resolved value into a context key. This step lets the

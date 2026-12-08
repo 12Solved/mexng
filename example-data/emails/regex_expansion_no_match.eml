@@ -1,0 +1,23 @@
+From: statements@bank.example
+To: ap@example.com
+Subject: Your monthly statement
+Date: Thu, 02 Apr 2026 07:00:00 +0000
+Message-ID: <regexexpansion0002@bank.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="===============3139763273923230375=="
+
+--===============3139763273923230375==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Statement attached.
+
+--===============3139763273923230375==
+Content-Type: application/pdf
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="statement.pdf"
+MIME-Version: 1.0
+
+JVBERi0xLjQgZmFrZSBzdGF0ZW1lbnQK
+
+--===============3139763273923230375==--

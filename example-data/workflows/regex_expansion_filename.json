@@ -1,0 +1,24 @@
+{
+  "name": "Regex expansion - file invoices by filename",
+  "description": "Files invoice attachments by parts of their name: 'INV-88213_ACME.pdf' -> ./out/regex-expansion-filename/ACME/88213.pdf. attachment_pattern_step filters first, since on no match the groups are ''. Use with regex_expansion_invoices.eml.",
+  "steps": [
+    { "type": "extract_attachment_step" },
+    {
+      "type": "foreach",
+      "over": "attachments",
+      "steps": [
+        { "type": "attachment_pattern_step", "config": {
+            "pattern": "INV-*.pdf"
+        } },
+        { "type": "regex_expansion_step", "config": {
+            "source": "${attachment_name}",
+            "pattern": "^INV-(?P<inv>\\d+)_(?P<client>[A-Za-z]+)$"
+        } },
+        { "type": "save_attachment_step", "config": {
+            "destination": "./out/regex-expansion-filename/${client}",
+            "filename_template": "${inv}${ext}"
+        } }
+      ]
+    }
+  ]
+}

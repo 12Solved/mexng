@@ -1,8 +1,6 @@
+import mailextractor.app.steputils as stp
 from mailextractor.app.app_logging import event_types
 from .base_step import Step
-
-TRUE_LITERALS = {"true", "1", "yes", "on", "enable", "enabled"}
-FALSE_LITERALS = {"false", "0", "no", "off", "disable", "disabled"}
 
 
 class SetVariableStep(Step):
@@ -109,18 +107,7 @@ class SetVariableStep(Step):
     raise ValueError(f"SetVariableStep: unknown value_type {value_type!r}.")
 
   def _to_bool(self, raw_value, name=None):
-    if isinstance(raw_value, bool):
-      return raw_value
-
-    literal = str(raw_value).strip().lower()
-    if literal in TRUE_LITERALS:
-      return True
-    if literal in FALSE_LITERALS:
-      return False
-
-    raise ValueError(
-      f"SetVariableStep: value {raw_value!r}"
-      + (f" for '{name}'" if name else "")
-      + " is not a valid boolean. Use one of "
-      f"{sorted(TRUE_LITERALS | FALSE_LITERALS)}."
+    return stp.to_bool(
+      raw_value,
+      f"SetVariableStep: value {raw_value!r}" + (f" for '{name}'" if name else ""),
     )
