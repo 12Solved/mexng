@@ -44,13 +44,17 @@ class RegexExpansionStep(Step):
 
   def execute(self, context):
     email = context.get("email")
-    source = self.config.get("source") or ""
+    source = self.config.get("source")
+    # "" is allowed: it may be a resolved, legitimately empty ${variable}.
+    if source is None:
+      raise ValueError("RegexExpansionStep: 'source' is required.")
     raw_pattern = self.config.get("pattern")
     if not raw_pattern:
       raise ValueError("RegexExpansionStep: 'pattern' is required.")
 
     ignore_case = self.config.get("ignore_case") or "false"
-    flags = re.IGNORECASE if stp.to_bool(ignore_case, f"RegexExpansionStep: ignore_case {ignore_case!r}") else 0
+    ignore_case = stp.to_bool(ignore_case, f"RegexExpansionStep: ignore_case {ignore_case!r}")
+    flags = re.IGNORECASE if ignore_case else 0
 
     try:
       pattern = re.compile(raw_pattern, flags)
@@ -63,29 +67,24 @@ class RegexExpansionStep(Step):
     found = pattern.search(source)
 
     if found is None:
-      values = {name: "" for name in pattern.groupindex}
-      self.logger.info(
-        f"Source {source!r} does not match pattern {raw_pattern!r}, groups set to empty",
-        extra={
-            "event_type": event_types.STEP_REGEX_NO_MATCH,
-            "step": self.step_name,
-            "email_id": getattr(email, "id", None),
-            "workflow_id": context.get("workflow_id"),
-            "run_id": context.get("run_id"),
-        }
-      )
+      values = dict.fromkeys(pattern.groupindex, "")
+      message = f"Source {source!r} does not match pattern {raw_pattern!r}, groups set to empty"
+      event_type = event_types.STEP_REGEX_NO_MATCH
     else:
       values = found.groupdict("")
-      self.logger.info(
-        f"Expanded {source!r} -> {values!r}",
-        extra={
-            "event_type": event_types.STEP_REGEX_EXPANDED,
-            "step": self.step_name,
-            "email_id": getattr(email, "id", None),
-            "workflow_id": context.get("workflow_id"),
-            "run_id": context.get("run_id"),
-        }
-      )
+      message = f"Expanded {source!r} -> {values!r}"
+      event_type = event_types.STEP_REGEX_EXPANDED
+
+    self.logger.info(
+      message,
+      extra={
+          "event_type": event_type,
+          "step": self.step_name,
+          "email_id": getattr(email, "id", None),
+          "workflow_id": context.get("workflow_id"),
+          "run_id": context.get("run_id"),
+      }
+    )
 
     for name, value in values.items():
       context.set(name, value)

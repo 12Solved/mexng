@@ -1,6 +1,6 @@
 {
   "name": "Regex expansion - non-ISO date into date_step",
-  "description": "Extracts a DD.MM.YYYY date from 'remittance_04.10.2026.csv' and passes it to date_step as ISO, minus one day: remittance_20261003.csv. Use with regex_expansion_invoices.eml.",
+  "description": "'remittance_04.10.2026.csv' -> date_step (ISO, minus one day) -> remittance_20261003.csv. A dateless match like 'remittance_final.csv' fails the run in date_step. Use with regex_expansion_invoices.eml.",
   "steps": [
     { "type": "extract_attachment_step" },
     {

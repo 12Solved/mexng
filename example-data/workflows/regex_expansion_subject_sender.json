@@ -1,6 +1,6 @@
 {
   "name": "Regex expansion - subject and sender",
-  "description": "Pulls invoice number/month/year from the subject and the domain from the sender into the save path: acme-supplies.com/2026/4471_March_<name>. The domain group excludes '/' and '..' because the From header is sender-controlled. Use with regex_expansion_invoices.eml, or regex_expansion_no_match.eml for the no-match case (groups '', saved as bank.example/__statement.pdf).",
+  "description": "Subject and sender parts into the save path: acme-supplies.com/2026/4471_March_<name>. The domain group excludes '/' and '..' (sender-controlled). Use with regex_expansion_invoices.eml; regex_expansion_no_match.eml shows the no-match case (bank.example/__statement.pdf).",
   "steps": [
     { "type": "extract_attachment_step" },
     { "type": "regex_expansion_step", "config": {

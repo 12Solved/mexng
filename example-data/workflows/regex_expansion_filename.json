@@ -1,6 +1,6 @@
 {
   "name": "Regex expansion - file invoices by filename",
-  "description": "Files invoice attachments by parts of their name: 'INV-88213_ACME.pdf' -> ./out/regex-expansion-filename/ACME/88213.pdf. attachment_pattern_step filters first, since on no match the groups are ''. Use with regex_expansion_invoices.eml.",
+  "description": "'INV-88213_ACME.pdf' -> ./out/regex-expansion-filename/ACME/88213.pdf. 'INV-123.pdf' passes the glob but not the regex, so it is saved as .pdf. Use with regex_expansion_invoices.eml.",
   "steps": [
     { "type": "extract_attachment_step" },
     {
