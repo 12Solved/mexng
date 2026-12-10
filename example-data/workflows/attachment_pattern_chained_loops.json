@@ -1,0 +1,29 @@
+{
+  "name": "Attachment pattern filter in chained loops",
+  "description": "Same routing as attachment_pattern_lanes.json, written without lanes: two separate foreach loops over 'attachments', one after the other, each with its own filter and save. Each foreach clears @stop per item, so the '*.csv' filter in the first loop skipping 'internal-notes.txt' does not stop the second loop from saving it. The steps are identical to the lanes version; the only difference is that these loops carry no 'lane_group', so the editor draws them as two For Each blocks instead of one block with two lanes. Writes to the same paths as attachment_pattern_lanes.json so the outputs can be compared directly. Use with example-data/emails/mixed_attachments.eml: 'weekly-summary.csv' is saved by the first loop to ./out/attachment-pattern-lanes/reports/ and 'internal-notes.txt' by the second loop to ./out/attachment-pattern-lanes/notes/.",
+  "steps": [
+    { "type": "extract_attachment_step" },
+    {
+      "type": "foreach",
+      "over": "attachments",
+      "user_comment": "csv reports",
+      "steps": [
+        { "type": "attachment_pattern_step", "config": { "pattern": "*.csv" } },
+        { "type": "save_attachment_step", "config": {
+            "destination": "./out/attachment-pattern-lanes/reports"
+        } }
+      ]
+    },
+    {
+      "type": "foreach",
+      "over": "attachments",
+      "user_comment": "text notes",
+      "steps": [
+        { "type": "attachment_pattern_step", "config": { "pattern": "*.txt" } },
+        { "type": "save_attachment_step", "config": {
+            "destination": "./out/attachment-pattern-lanes/notes"
+        } }
+      ]
+    }
+  ]
+}

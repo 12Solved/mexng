@@ -27,6 +27,9 @@ import {
   flowToWorkflowJson,
   getWorkflowValidationErrors,
   relayoutForeachTree,
+  getLaneAtX,
+  getLaneCount,
+  getLaneOf,
   FOREACH_WIDTH,
 } from '../utils/workflowUtils';
 import { DropTargetContext } from '../types/workflowEditor';
@@ -212,39 +215,37 @@ const EditorInner = ({ stepsMeta, contextVars, workflow, onSaved }: EditorInnerP
 
     const target = findForeachDropTarget(draggedNode);
     const prevParentId = draggedNode.parentId ?? null;
+    if (!target && !prevParentId) return; // freely repositioned at top level — nothing to relayout
 
-    if ((target?.id ?? null) === prevParentId) {
-      if (!target) return; // freely repositioned at top level — nothing to relayout
-      setNodes((nds: AnyFlowNode[]) => relayoutForeachTree(nds));
-      return;
-    }
-
-    const draggedAbs = getInternalNode(draggedNode.id)?.internals.positionAbsolute ?? draggedNode.position;
+    const dragged = getAbsBounds(draggedNode);
     const targetAbs = target ? getAbsBounds(target) : null;
+    // Lane is picked by the dragged node's horizontal center.
+    const lane = target && targetAbs ? getLaneAtX(target, dragged.x + dragged.w / 2 - targetAbs.x) : undefined;
+    const slotChanged = (target?.id ?? null) !== prevParentId
+      || (target !== undefined && lane !== getLaneOf(draggedNode, getLaneCount(target)));
 
-    setNodes((nds: AnyFlowNode[]) => {
-      const next = nds.map((n: AnyFlowNode) => {
-        if (n.id !== draggedNode.id) return n;
-        if (target && targetAbs) {
-          return {
-            ...n,
-            parentId: target.id,
-            position: { x: draggedAbs.x - targetAbs.x, y: draggedAbs.y - targetAbs.y },
-          };
-        }
-        const { parentId: _parentId, ...rest } = n;
-        return { ...rest, position: draggedAbs };
-      });
-
-      return relayoutForeachTree(next);
-    });
+    setNodes((nds: AnyFlowNode[]) => relayoutForeachTree(nds.map((n: AnyFlowNode) => {
+      if (n.id !== draggedNode.id) return n;
+      if (target && targetAbs) {
+        return {
+          ...n,
+          parentId: target.id,
+          position: { x: dragged.x - targetAbs.x, y: dragged.y - targetAbs.y },
+          data: { ...n.data, lane },
+        };
+      }
+      const { parentId: _parentId, ...rest } = n;
+      return { ...rest, position: { x: dragged.x, y: dragged.y } };
+    })));
 
     // The node's old "next step" edges (from import, or a prior reorder) no longer mean
-    // anything once it's crossed into a different container — drop them so a promoted-to-
+    // anything once it's moved to a different container or lane — drop them so a promoted-to-
     // top-level node doesn't look like it still has an incoming link from its old sibling
     // and get silently excluded (along with everything nested inside it) from export.
-    setEdges((eds: Edge[]) => eds.filter((e: Edge) => e.source !== draggedNode.id && e.target !== draggedNode.id));
-  }, [findForeachDropTarget, getAbsBounds, getInternalNode, setNodes, setEdges]);
+    if (slotChanged) {
+      setEdges((eds: Edge[]) => eds.filter((e: Edge) => e.source !== draggedNode.id && e.target !== draggedNode.id));
+    }
+  }, [findForeachDropTarget, getAbsBounds, setNodes, setEdges]);
 
   const onDrop = useCallback((e: React.DragEvent<HTMLDivElement>): void => {
     e.preventDefault();
@@ -269,7 +270,12 @@ const EditorInner = ({ stepsMeta, contextVars, workflow, onSaved }: EditorInnerP
       id: uid(),
       type: isForeach ? 'foreach' : 'stepNode',
       position,
-      data: { stepType: step.type, config: {}, meta: step },
+      data: {
+        stepType: step.type,
+        config: {},
+        meta: step,
+        ...(foreachParent && parentAbs ? { lane: getLaneAtX(foreachParent, flowPos.x - parentAbs.x) } : {}),
+      },
       ...(foreachParent ? { parentId: foreachParent.id } : {}),
       ...(isForeach ? { width: 340, height: 280, style: { width: 340, height: 280 } } : {}),
     };

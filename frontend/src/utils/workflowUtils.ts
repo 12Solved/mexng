@@ -1,5 +1,5 @@
 import { getOutgoers, MarkerType, type Edge } from '@xyflow/react';
-import type { AnyFlowNode, ForeachStep, StepMeta, WorkflowJson, WorkflowStep } from '../types/workflowEditor';
+import type { AnyFlowNode, ForeachStep, LaneLayout, StepMeta, WorkflowJson, WorkflowStep } from '../types/workflowEditor';
 
 /** @deprecated Use Edge from '@xyflow/react' directly. */
 export type WorkflowFlowEdge = Edge;
@@ -10,18 +10,36 @@ export const uid = (): string => `node-${_idCounter++}`;
 export const FOREACH_HEADER_H = 45;
 export const FOREACH_PADDING_B = 30;
 export const FOREACH_WIDTH = 340;
-const FOREACH_TOP_PAD = 16;
+export const FOREACH_TOP_PAD = 16;
 const FOREACH_CHILD_MARGIN_X = 20;
 const FOREACH_CHILD_GAP_Y = 20;
 const DEFAULT_STEP_WIDTH = 260;
-const DEFAULT_STEP_HEIGHT = 80;
+export const DEFAULT_STEP_HEIGHT = 80;
 const TOP_LEVEL_GAP_Y = 40;
 const Y_STEP = 130;
+export const LANE_GAP_X = 20;
 
 interface FlowGraph {
   nodes: AnyFlowNode[];
   edges: WorkflowFlowEdge[];
 }
+
+export const getLaneCount = (node: AnyFlowNode): number => Math.max(1, node.data.lanes ?? 1);
+
+/** Clamped, so a stale index lands in the last lane. */
+export const getLaneOf = (child: AnyFlowNode, laneCount: number): number =>
+  Math.min(Math.max(child.data.lane ?? 0, 0), laneCount - 1);
+
+/** One bucket of children per lane, order kept. */
+export const groupByLane = <T extends AnyFlowNode>(children: T[], laneCount: number): T[][] => {
+  const buckets: T[][] = Array.from({ length: laneCount }, () => []);
+  children.forEach((c) => buckets[getLaneOf(c, laneCount)].push(c));
+  return buckets;
+};
+
+/** Lane under x (relative to the container), from the last layout; gaps go to the nearer lane. */
+export const getLaneAtX = (container: AnyFlowNode, relX: number): number =>
+  Math.max(0, container.data.laneLayout?.findLastIndex((l) => relX >= l.x - LANE_GAP_X / 2) ?? 0);
 
 /**
  * Sizes every for-each container to fit its children and stacks those children into a clean
@@ -50,33 +68,53 @@ export const relayoutForeachTree = (allNodes: AnyFlowNode[]): AnyFlowNode[] => {
     );
     childIds.forEach(layoutForeach); // nested for-each children finalize their size first
 
-    let y = FOREACH_HEADER_H + FOREACH_TOP_PAD;
-    let maxChildWidth = 0;
-    childIds.forEach((cid) => {
-      const child = byId.get(cid)!;
-      // A nested for-each's width/height was just computed above (this same pass) — that's
-      // authoritative and must win over `.measured`, which is react-flow's DOM measurement
-      // from the *previous* render and would otherwise make the parent size itself around a
-      // stale, one-cycle-behind value, so growth only crept up a single level at a time.
-      // Plain step nodes aren't sized by us at all, so their real rendered `.measured` size
-      // (once available) is the best estimate for them.
-      const w = child.type === 'foreach'
-        ? (child.width ?? (child.style?.width as number | undefined) ?? DEFAULT_STEP_WIDTH)
-        : (child.measured?.width ?? child.width ?? (child.style?.width as number | undefined) ?? DEFAULT_STEP_WIDTH);
-      const h = child.type === 'foreach'
-        ? (child.height ?? (child.style?.height as number | undefined) ?? DEFAULT_STEP_HEIGHT)
-        : (child.measured?.height ?? child.height ?? (child.style?.height as number | undefined) ?? DEFAULT_STEP_HEIGHT);
-      byId.set(cid, { ...child, position: { x: FOREACH_CHILD_MARGIN_X, y } });
-      y += h + FOREACH_CHILD_GAP_Y;
-      maxChildWidth = Math.max(maxChildWidth, w);
+    // Lanes are vertical stacks, left to right.
+    const laneCount = getLaneCount(node);
+    const laneLayout: LaneLayout[] = [];
+    const contentTop = FOREACH_HEADER_H + FOREACH_TOP_PAD;
+    let x = FOREACH_CHILD_MARGIN_X;
+    let maxBottom = contentTop;
+
+    groupByLane(childIds.map((cid) => byId.get(cid)!), laneCount).forEach((laneChildren) => {
+      let y = contentTop;
+      // Empty lanes keep room for the drop placeholder.
+      let laneWidth = DEFAULT_STEP_WIDTH;
+      laneChildren.forEach((child) => {
+        const cid = child.id;
+        // A nested for-each's width/height was just computed above (this same pass) — that's
+        // authoritative and must win over `.measured`, which is react-flow's DOM measurement
+        // from the *previous* render and would otherwise make the parent size itself around a
+        // stale, one-cycle-behind value, so growth only crept up a single level at a time.
+        // Plain step nodes aren't sized by us at all, so their real rendered `.measured` size
+        // (once available) is the best estimate for them.
+        const w = child.type === 'foreach'
+          ? (child.width ?? (child.style?.width as number | undefined) ?? DEFAULT_STEP_WIDTH)
+          : (child.measured?.width ?? child.width ?? (child.style?.width as number | undefined) ?? DEFAULT_STEP_WIDTH);
+        const h = child.type === 'foreach'
+          ? (child.height ?? (child.style?.height as number | undefined) ?? DEFAULT_STEP_HEIGHT)
+          : (child.measured?.height ?? child.height ?? (child.style?.height as number | undefined) ?? DEFAULT_STEP_HEIGHT);
+        byId.set(cid, { ...child, position: { x, y } });
+        y += h + FOREACH_CHILD_GAP_Y;
+        laneWidth = Math.max(laneWidth, w);
+      });
+      const laneBottom = laneChildren.length ? y - FOREACH_CHILD_GAP_Y : contentTop + DEFAULT_STEP_HEIGHT;
+      maxBottom = Math.max(maxBottom, laneBottom);
+      laneLayout.push({ x, width: laneWidth, stepCount: laneChildren.length });
+      x += laneWidth + LANE_GAP_X;
     });
 
-    const height = childIds.length
-      ? y - FOREACH_CHILD_GAP_Y + FOREACH_PADDING_B
-      : FOREACH_HEADER_H + DEFAULT_STEP_HEIGHT + FOREACH_PADDING_B;
-    const width = Math.max(FOREACH_WIDTH, maxChildWidth + FOREACH_CHILD_MARGIN_X * 2);
+    const height = laneCount === 1 && !childIds.length
+      ? FOREACH_HEADER_H + DEFAULT_STEP_HEIGHT + FOREACH_PADDING_B
+      : maxBottom + FOREACH_PADDING_B;
+    const width = Math.max(FOREACH_WIDTH, x - LANE_GAP_X + FOREACH_CHILD_MARGIN_X);
 
-    byId.set(id, { ...node, height, width, style: { ...node.style, height, width } });
+    byId.set(id, {
+      ...node,
+      height,
+      width,
+      style: { ...node.style, height, width },
+      data: { ...node.data, laneLayout: laneCount > 1 ? laneLayout : undefined },
+    });
   };
 
   allNodes.forEach((n) => layoutForeach(n.id));
@@ -116,14 +154,29 @@ export const workflowJsonToFlow = (
     parentId: string | null = null,
     startY = 60,
     startX = 300,
+    lane?: number,
   ): void => {
     let localY  = startY;
     let prevId: string | null = null;
 
-    steps.forEach((step) => {
+    for (let i = 0; i < steps.length; i++) {
+      const step      = steps[i];
       const id        = uid();
       const meta      = metaByType[step.type] as StepMeta | undefined;
       const isForeach = step.type === 'foreach';
+
+      // Adjacent foreach steps with the same lane_group and over load as one for-each, one lane each.
+      const foreachStep = step as ForeachStep;
+      const laneBodies: WorkflowStep[][] = [];
+      if (isForeach) {
+        laneBodies.push(foreachStep.steps ?? []);
+        while (foreachStep.lane_group && i + 1 < steps.length) {
+          const next = steps[i + 1] as ForeachStep;
+          if (next.type !== 'foreach' || next.lane_group !== foreachStep.lane_group || next.over !== foreachStep.over) break;
+          laneBodies.push(next.steps ?? []);
+          i++;
+        }
+      }
 
       const node: AnyFlowNode = {
         id,
@@ -134,6 +187,7 @@ export const workflowJsonToFlow = (
           config: { ...(step.config as Record<string, string> || {}) },
           meta,
           user_comment: step.user_comment ?? '',
+          ...(lane !== undefined ? { lane } : {}),
         },
         ...(parentId ? { parentId } : {}),
       };
@@ -152,23 +206,30 @@ export const workflowJsonToFlow = (
       prevId = id;
 
       if (isForeach) {
-        const foreachStep = step as ForeachStep;
-        const childSteps = foreachStep.steps ?? [];
+        const longestLane = Math.max(1, ...laneBodies.map((b) => b.length));
         // Rough placeholder just to space this pass's siblings — relayoutForeachTree below
         // sizes every for-each to its actual (possibly nested) contents afterward.
         const roughHeight =
           FOREACH_HEADER_H + FOREACH_TOP_PAD +
-          Math.max(childSteps.length, 1) * (DEFAULT_STEP_HEIGHT + FOREACH_CHILD_GAP_Y) +
+          longestLane * (DEFAULT_STEP_HEIGHT + FOREACH_CHILD_GAP_Y) +
           FOREACH_PADDING_B;
         node.width  = FOREACH_WIDTH;
         node.height = roughHeight;
         node.style  = { width: FOREACH_WIDTH, height: roughHeight };
-        node.data   = { ...node.data, config: { collection: foreachStep.over ?? '' } };
-        if (childSteps.length) processSteps(childSteps, id, FOREACH_HEADER_H + FOREACH_TOP_PAD, FOREACH_CHILD_MARGIN_X);
+        node.data   = {
+          ...node.data,
+          config: { collection: foreachStep.over ?? '' },
+          ...(laneBodies.length > 1 ? { lanes: laneBodies.length } : {}),
+        };
+        laneBodies.forEach((body, laneIdx) => {
+          if (body.length) {
+            processSteps(body, id, FOREACH_HEADER_H + FOREACH_TOP_PAD, FOREACH_CHILD_MARGIN_X, laneIdx);
+          }
+        });
       }
 
       localY += isForeach ? ((node.height ?? 200) + 40) : Y_STEP;
-    });
+    }
   };
 
   processSteps(workflowJson.steps, null, 60, 300);
@@ -221,21 +282,29 @@ export const flowToWorkflowJson = (nodes: AnyFlowNode[], edges: WorkflowFlowEdge
     arr.sort((a, b) => a.position.y - b.position.y),
   );
 
-  const nodeToStep = (node: AnyFlowNode): WorkflowStep | ForeachStep => {
+  // Numbered in save order so ids stay stable across saves.
+  let laneGroupCounter = 0;
+
+  // N lanes save as N foreach steps sharing a lane_group; the engine runs them back to back.
+  const nodeToSteps = (node: AnyFlowNode): (WorkflowStep | ForeachStep)[] => {
     if (node.type === 'foreach') {
-      const foreachStep: ForeachStep = {
+      const laneCount = getLaneCount(node);
+      const over = (node.data.config as Record<string, string>)['collection'] ?? '';
+      const laneGroup = laneCount > 1 ? `lanes-${++laneGroupCounter}` : undefined;
+      return groupByLane(childrenByParent[node.id] ?? [], laneCount).map((laneChildren, lane): ForeachStep => ({
         type: 'foreach',
-        over: (node.data.config as Record<string, string>)['collection'] ?? '',
-        steps: (childrenByParent[node.id] ?? []).map(nodeToStep) as WorkflowStep[],
-        ...(node.data.user_comment ? { user_comment: node.data.user_comment } : {}),
-      };
-      return foreachStep;
+        over,
+        steps: laneChildren.flatMap(nodeToSteps) as WorkflowStep[],
+        ...(laneGroup ? { lane_group: laneGroup } : {}),
+        // Only on the first lane's loop, where load reads it.
+        ...(lane === 0 && node.data.user_comment ? { user_comment: node.data.user_comment } : {}),
+      }));
     }
     const step: WorkflowStep = { type: node.data.stepType };
     const config: Record<string, unknown> = { ...(node.data.config || {}) };
     if (Object.keys(config).length > 0) step.config = config;
     if (node.data.user_comment) step.user_comment = node.data.user_comment;
-    return step;
+    return [step];
   };
 
   const visited = new Set<string>();
@@ -244,7 +313,7 @@ export const flowToWorkflowJson = (nodes: AnyFlowNode[], edges: WorkflowFlowEdge
   const walk = (node: AnyFlowNode): void => {
     if (visited.has(node.id) || node.parentId) return;
     visited.add(node.id);
-    steps.push(nodeToStep(node));
+    steps.push(...nodeToSteps(node));
     getOutgoers(node, nodes, edges).forEach(walk);
   };
 
@@ -329,9 +398,12 @@ export const getWorkflowValidationErrors = (
 
   nodes.forEach((n: AnyFlowNode) => {
     if (n.type !== 'foreach') return;
+    const laneCount = getLaneCount(n);
     const inner = nodes.filter(c => c.parentId === n.id);
-    if (inner.length === 0) {
-      errors.push('Each “For each” block must contain at least one step.');
+    if (groupByLane(inner, laneCount).some((lane) => lane.length === 0)) {
+      errors.push(laneCount === 1
+        ? 'Each “For each” block must contain at least one step.'
+        : 'Each lane of a “For each” block must contain at least one step — add a step or remove the lane.');
     }
   });
 

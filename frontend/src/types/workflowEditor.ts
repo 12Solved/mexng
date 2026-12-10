@@ -51,6 +51,8 @@ export interface ForeachStep {
   steps: WorkflowStep[];
   config?: Record<string, unknown>;
   user_comment?: string;
+  /** Editor-only (engine ignores it): adjacent foreach steps sharing it load as one for-each with lanes. */
+  lane_group?: string;
 }
 
 export interface WorkflowJson {
@@ -62,6 +64,18 @@ export interface StepNodeData extends Record<string, unknown> {
   config: Record<string, string>;
   meta?: StepMeta;
   user_comment?: string;
+  /** For-each: lane count (absent = 1). */
+  lanes?: number;
+  /** For-each: lane geometry from the last relayout. */
+  laneLayout?: LaneLayout[];
+  /** Step in a for-each: its lane index (absent = 0). */
+  lane?: number;
+}
+
+export interface LaneLayout {
+  x: number;
+  width: number;
+  stepCount: number;
 }
 
 export type StepFlowNode = Node<StepNodeData, 'stepNode'>;

@@ -1,0 +1,30 @@
+{
+  "name": "Attachment pattern filter in lanes",
+  "description": "Lanes version of attachment_pattern_and_extension.json: routes each attachment type to its own folder. In the editor this is ONE for-each over 'attachments' with two side-by-side lanes; it is saved as two consecutive foreach steps over the same collection, tagged with a shared 'lane_group' (an editor-only marker the engine ignores). Each foreach clears @stop per item, so the '*.csv' filter in lane 1 skipping 'internal-notes.txt' does not stop lane 2 from saving it. Compare with attachment_pattern_and_extension.json, where both filters in one foreach would chain (a file must match the first filter to reach the second). Use with example-data/emails/mixed_attachments.eml: 'weekly-summary.csv' is saved by lane 1 to ./out/attachment-pattern-lanes/reports/ and 'internal-notes.txt' by lane 2 to ./out/attachment-pattern-lanes/notes/.",
+  "steps": [
+    { "type": "extract_attachment_step" },
+    {
+      "type": "foreach",
+      "over": "attachments",
+      "lane_group": "lanes-1",
+      "user_comment": "route by file type",
+      "steps": [
+        { "type": "attachment_pattern_step", "config": { "pattern": "*.csv" } },
+        { "type": "save_attachment_step", "config": {
+            "destination": "./out/attachment-pattern-lanes/reports"
+        } }
+      ]
+    },
+    {
+      "type": "foreach",
+      "over": "attachments",
+      "lane_group": "lanes-1",
+      "steps": [
+        { "type": "attachment_pattern_step", "config": { "pattern": "*.txt" } },
+        { "type": "save_attachment_step", "config": {
+            "destination": "./out/attachment-pattern-lanes/notes"
+        } }
+      ]
+    }
+  ]
+}
